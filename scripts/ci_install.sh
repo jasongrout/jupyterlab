@@ -58,14 +58,15 @@ if [[ $GROUP != lint ]]; then
 fi
 
 # The Jest tests of a package need the packages they load, not the application.
-if [[ $GROUP == js-* ]]; then
+# A run that only fills the caches (CI_CACHE_ONLY) needs the dependencies alone.
+if [[ $GROUP == js-* || $CI_CACHE_ONLY == true ]]; then
     export SKIP_JUPYTER_BUILDER=1
 fi
 
 # Show a verbose install if the install fails, for debugging
 uv pip install --system -e "${SPEC}" || uv pip install --verbose --system -e "${SPEC}"
 
-if [[ $GROUP == js-* ]]; then
+if [[ $GROUP == js-* || $CI_CACHE_ONLY == true ]]; then
     jlpm install
 fi
 

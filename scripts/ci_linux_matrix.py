@@ -49,6 +49,8 @@ SELECTIONS = {
 
 def jobs(selection: str) -> list[dict[str, str | bool]]:
     """Return the matrix entries of the selected jobs."""
+    if selection == "cache":
+        return cache_jobs()
     selected = SELECTIONS[selection]
     result: list[dict[str, str | bool]] = []
     for group in GROUPS:
@@ -63,5 +65,22 @@ def jobs(selection: str) -> list[dict[str, str | bool]]:
     return result
 
 
+def cache_jobs() -> list[dict[str, str | bool]]:
+    """Return one job per Python and Node.js version of the jobs of a pull request.
+
+    These jobs only fill the caches that the jobs of pull requests restore.
+    """
+    result: dict[tuple[str | bool, str | bool | None], dict[str, str | bool]] = {}
+    for entry in jobs("main"):
+        key = (entry["python-version"], entry.get("node-version"))
+        cache_job = {"group": "cache", "python-version": entry["python-version"]}
+        if "node-version" in entry:
+            cache_job["node-version"] = entry["node-version"]
+        result.setdefault(key, cache_job)
+    return list(result.values())
+
+
 if __name__ == "__main__":
+    if sys.argv[1] not in (*SELECTIONS, "cache"):
+        sys.exit(f"Unknown selection: {sys.argv[1]}")
     sys.stdout.write(f"matrix={json.dumps(jobs(sys.argv[1]))}\n")

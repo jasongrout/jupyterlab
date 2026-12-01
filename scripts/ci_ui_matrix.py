@@ -50,33 +50,55 @@ def selected(
     return main if selection == "main" else not main
 
 
+def job(suite: Suite, name: str, shard: int, shards: int) -> dict[str, str | int]:
+    """Return the matrix entry of a job of a suite."""
+    entry: dict[str, str | int] = {
+        "browser": suite.browser,
+        "project": suite.project,
+        "suite": name,
+        "shard": shard,
+        "shards": shards,
+    }
+    if suite.optional_dependencies:
+        entry["optional_dependencies"] = suite.optional_dependencies
+    return entry
+
+
+def cache_jobs() -> list[dict[str, str | int]]:
+    """Return one job per browser and optional dependencies that a pull request tests.
+
+    These jobs only fill the caches that the jobs of pull requests restore.
+    """
+    result: list[dict[str, str | int]] = []
+    keys = set()
+    for suite in SUITES:
+        key = (suite.browser, suite.optional_dependencies)
+        if key in keys or not (suite.project in MAIN_PROJECTS or suite.folders):
+            continue
+        keys.add(key)
+        result.append(job(suite, f"{suite.suite or suite.project} caches", 1, 1))
+    return result
+
+
 def jobs(selection: str, changed_files: list[str]) -> list[dict[str, str | int]]:
     """Return the matrix entries of the selected jobs."""
-    result: list[dict[str, str | int]] = []
-    for suite in SUITES:
-        if not selected(selection, suite.project, suite.folders, changed_files):
-            continue
-        for shard in range(1, suite.shards + 1):
-            job: dict[str, str | int] = {
-                "browser": suite.browser,
-                "project": suite.project,
-                "suite": suite.suite or suite.project,
-                "shard": shard,
-                "shards": suite.shards,
-            }
-            if suite.optional_dependencies:
-                job["optional_dependencies"] = suite.optional_dependencies
-            result.append(job)
-    return result
+    if selection == "cache":
+        return cache_jobs()
+    return [
+        job(suite, suite.suite or suite.project, shard, suite.shards)
+        for suite in SUITES
+        if selected(selection, suite.project, suite.folders, changed_files)
+        for shard in range(1, suite.shards + 1)
+    ]
 
 
 if __name__ == "__main__":
     # The second argument lists the files that a pull request changes, if any
     selection, changed_list = sys.argv[1:]
-    if selection not in ("all", "main", "skipped"):
+    if selection not in ("all", "main", "skipped", "cache"):
         sys.exit(f"Unknown selection: {selection}")
     changed_path = Path(changed_list)
     changed = changed_path.read_text().splitlines() if changed_path.exists() else []
-    examples = selected(selection, "examples", EXAMPLES_FOLDERS, changed)
+    examples = selection == "cache" or selected(selection, "examples", EXAMPLES_FOLDERS, changed)
     sys.stdout.write(f"matrix={json.dumps(jobs(selection, changed))}\n")
     sys.stdout.write(f"examples={json.dumps(examples)}\n")

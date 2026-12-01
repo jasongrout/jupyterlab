@@ -807,9 +807,11 @@ fork where donations of action costs is limited. If a JupyterLab GitHub
 repository fork has the `CI_SAVE_RUNNER_TIME` repository variable set to `true`,
 testing is drastically curtailed to save costs. For example, many tests are
 skipped on pull requests or pushes to the `main` branch, and some other tests
-are reconfigured to take less time. In this scenario, you can manually run the
-"Tests Skipped to Save Runner Time" workflow to run these skipped tests on a
-case-by-case basis.
+are reconfigured to take less time. A push to `main` that changes `yarn.lock` or
+a `pyproject.toml` file runs no tests: it only installs the dependencies, to
+fill the caches that pull requests restore. In this scenario, you can manually
+run the "Tests Skipped to Save Runner Time" workflow to run these skipped tests
+on a case-by-case basis.
 
 ## Contributing to the debugger front-end
 
