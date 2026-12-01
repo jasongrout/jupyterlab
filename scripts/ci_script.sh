@@ -55,15 +55,27 @@ if [[ $GROUP == js* ]]; then
             exit 1
         fi
     else
-        # extract the group name
+        # GROUP=js-<package> tests one package, for runs outside the workflow
         PKGS=("${GROUP#*-}")
     fi
 
     export FORCE_COLOR=1
     CMD="jlpm test:cov"
 
+    # Fold the output of each step only when the job tests several packages
+    group() {
+        if [[ ${#PKGS[@]} -gt 1 ]]; then
+            echo "::group::$1"
+        fi
+    }
+    endgroup() {
+        if [[ ${#PKGS[@]} -gt 1 ]]; then
+            echo "::endgroup::"
+        fi
+    }
+
     # List the packages that the tests of a package load, including those that
-    # its test project does not reference, relative to the packages folder
+    # its test project does not reference, relative to the folder of a package
     test_projects() {
         local deps
         deps=$(cd "packages/$1" && python ../../scripts/ci_js_test_projects.py "$1") || return 1
@@ -86,53 +98,75 @@ if [[ $GROUP == js* ]]; then
     }
 
     # Build a package and what its tests load, unless build_all did, then run
-    # its tests
+    # its tests. Returns 2 if the build fails and 1 if the tests fail, and sets
+    # TEST_SECONDS to the time the tests took.
     test_package() {
+        TEST_SECONDS=
         if [[ -z ${BUILT} ]]; then
             local deps
-            deps=$(cd ../.. && test_projects "$1") || return 1
+            deps=$(cd ../.. && test_projects "$1") || return 2
             read -ra deps <<< "${deps}"
-            jlpm tsc -b "${deps[@]}" && jlpm build:test || return 1
+            jlpm tsc -b "${deps[@]}" && jlpm build:test || return 2
         elif [[ $(python -c "import json; print(json.load(open('package.json'))['scripts']['build:test'])") \
                 != "tsc --build tsconfig.test.json" ]]; then
             # The script does more than build_all did, such as generating a parser
-            jlpm build:test || return 1
+            jlpm build:test || return 2
         fi
-        $CMD || $CMD || $CMD
+        local status=0
+        SECONDS=0
+        $CMD || $CMD || $CMD || status=1
+        TEST_SECONDS=${SECONDS}
+        return ${status}
     }
 
-    # After a failure, each package builds on its own, to report which ones fail
-    echo "::group::Build the packages that the tests load"
+    # A job that tests one package builds it in test_package. In a job that
+    # tests several, each package builds on its own after build_all fails, to
+    # report which ones fail.
     BUILT=
-    if build_all; then
-        BUILT=1
+    if [[ ${#PKGS[@]} -gt 1 ]]; then
+        group "Build the packages that the tests load"
+        if build_all; then
+            BUILT=1
+        fi
+        endgroup
     fi
-    echo "::endgroup::"
 
     SUMMARY="${GITHUB_STEP_SUMMARY:-/dev/null}"
-    printf '| Package | Result | Seconds |\n| --- | --- | --: |\n' >> "${SUMMARY}"
+    if [[ ${#PKGS[@]} -gt 1 ]]; then
+        printf '| Package | Result | Test seconds |\n| --- | --- | --: |\n' >> "${SUMMARY}"
+    fi
     FAILED=()
     for PKG in "${PKGS[@]}"; do
-        echo "::group::Test ${PKG}"
+        group "Test ${PKG}"
         pushd "packages/${PKG}"
-        SECONDS=0
-        if test_package "${PKG}"; then
-            RESULT=passed
-        else
-            RESULT=failed
-            FAILED+=("${PKG}")
-        fi
+        status=0
+        test_package "${PKG}" || status=$?
+        case ${status} in
+            0) RESULT=passed ;;
+            2) RESULT="build failed" ;;
+            *) RESULT="tests failed" ;;
+        esac
         # The packages tested next in the same job load the build of this one
-        if [[ ${#PKGS[@]} -eq 1 ]]; then
-            jlpm clean
+        if [[ ${#PKGS[@]} -eq 1 ]] && ! jlpm clean; then
+            if [[ ${RESULT} == passed ]]; then
+                RESULT="clean failed"
+            else
+                RESULT+=", clean failed"
+            fi
         fi
         popd
-        echo "::endgroup::"
-        echo "| ${PKG} | ${RESULT} | ${SECONDS} |" >> "${SUMMARY}"
+        endgroup
+        if [[ ${RESULT} != passed ]]; then
+            FAILED+=("${PKG} (${RESULT})")
+        fi
+        if [[ ${#PKGS[@]} -gt 1 ]]; then
+            echo "| ${PKG} | ${RESULT} | ${TEST_SECONDS} |" >> "${SUMMARY}"
+        fi
     done
 
     if [[ ${#FAILED[@]} -gt 0 ]]; then
-        echo "::error title=JS tests::Tests failed in: ${FAILED[*]}"
+        FAILED_LIST=$(printf '%s, ' "${FAILED[@]}")
+        echo "::error title=JS tests::Failed: ${FAILED_LIST%, }"
         exit 1
     fi
 fi
