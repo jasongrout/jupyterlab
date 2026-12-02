@@ -8,6 +8,7 @@ import json
 import statistics
 import subprocess
 import sys
+import time
 from collections import defaultdict
 from datetime import datetime
 
@@ -19,9 +20,15 @@ KEY_WORKFLOWS = {"UI Tests", "Linux Tests", "Linux JS Tests"}
 OS_MULT = {"linux": 1, "windows": 2, "macos": 10}
 
 
-def api(path):
-    out = subprocess.run(["gh", "api", path], check=True, capture_output=True, text=True)
-    return json.loads(out.stdout)
+def api(path, tries=5):
+    """Call the GitHub API, retrying the intermittent 5xx errors of the jobs endpoint."""
+    for attempt in range(tries):
+        out = subprocess.run(["gh", "api", path], capture_output=True, text=True)
+        if out.returncode == 0:
+            return json.loads(out.stdout)
+        log(f"retry {attempt + 1}/{tries} {path}: {out.stderr.strip()[:200]}")
+        time.sleep(2 ** attempt)
+    raise RuntimeError(f"gh api {path} failed: {out.stderr.strip()}")
 
 
 def ts(s):
@@ -111,7 +118,11 @@ for i, sha in enumerate(shas):
         jobs = []
         page = 1
         while True:
-            d = api(f"repos/{REPO}/actions/runs/{r['id']}/jobs?per_page=100&page={page}")
+            try:
+                d = api(f"repos/{REPO}/actions/runs/{r['id']}/jobs?per_page=100&page={page}")
+            except RuntimeError as e:
+                log(f"skipping run {r['id']} ({r['name']}): {e}")
+                break
             jobs.extend(d["jobs"])
             if len(d["jobs"]) < 100:
                 break
