@@ -1,9 +1,11 @@
 """Summarize GitHub Actions timings of recent pull request CI runs.
 
-Usage: python ci_timings.py [owner/repo] [number of commits] > timings.txt
+Usage: python ci_timings.py [--repo owner/repo] [-n commits] [--since YYYY-MM-DD] > timings.txt
 Needs an authenticated `gh` CLI. Makes roughly 15 API calls per commit.
+Only runs created on or after --since are sampled, so that older CI setups do not skew the numbers.
 """
 
+import argparse
 import json
 import statistics
 import subprocess
@@ -12,8 +14,14 @@ import time
 from collections import defaultdict
 from datetime import datetime
 
-REPO = sys.argv[1] if len(sys.argv) > 1 else "jupyterlab/jupyterlab"
-N_SHAS = int(sys.argv[2]) if len(sys.argv) > 2 else 15
+parser = argparse.ArgumentParser()
+parser.add_argument("--repo", default="jupyterlab/jupyterlab")
+parser.add_argument("-n", type=int, default=15, help="number of pull request commits to sample")
+# After skipLibCheck (2026-11-26), the Linux JS build change and the maintainer-tools bump (2026-11-30)
+parser.add_argument("--since", default="2026-12-01", help="only use runs created on or after this date")
+ARGS = parser.parse_args()
+REPO = ARGS.repo
+N_SHAS = ARGS.n
 # A commit is sampled only when these workflows ran to completion for it
 KEY_WORKFLOWS = {"UI Tests", "Linux Tests", "Linux JS Tests"}
 # Per-minute multipliers GitHub uses for private-repository billing
@@ -63,7 +71,7 @@ def log(msg):
 # 1. Pull request runs, grouped by head commit
 runs = []
 for page in range(1, 6):
-    data = api(f"repos/{REPO}/actions/runs?event=pull_request&per_page=100&page={page}")
+    data = api(f"repos/{REPO}/actions/runs?event=pull_request&created=>={ARGS.since}&per_page=100&page={page}")
     runs.extend(data["workflow_runs"])
     if len(data["workflow_runs"]) < 100:
         break
